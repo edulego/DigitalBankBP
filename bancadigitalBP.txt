@@ -1,0 +1,136 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+!define AWSPuml https://raw.githubusercontent.com/awslabs/aws-icons-for-plantuml/v23.1/dist
+!include AWSPuml/AWSCommon.puml
+!include AWSPuml/SecurityIdentityCompliance/Cognito.puml
+!include AWSPuml/SecurityIdentityCompliance/SecretsManager.puml
+!include AWSPuml/SecurityIdentityCompliance/KeyManagementService.puml
+'Elaborado por: Eduardo Caizaluisa
+LAYOUT_WITH_LEGEND()
+title Diagrama-C4 Banca Digital (BP)
+Boundary(grupo_prospective, "Prospectos") {
+ Person(prospective, "Prospecto de cliente BP", "Candidato a cliente")
+ System(landing_page, "Landing page", "Enganche para clientes nuevos")
+}
+Boundary(grupo_coustumers, "Clientes") {
+ Person(customer, "Cliente de BP", "Persona tipo cliente")
+ System(digital_bank, "Banca digital Web", "Web consulta saldos, transferir dinero, solicitudes")
+ System(movil_bank, "Banca digital Movil", "App consulta saldos, tranferencias, solicitudes")
+}
+Boundary(aws_cloud, "AWS Cloud (Seguridad e Identidad)") {
+ Container(aws_cognito, "Amazon Cognito", "IdP / OAuth2", "Autenticación de clientes y validación de tokens JWT", $sprite="Cognito")
+ Container(aws_secrets, "AWS Secrets Manager", "Gestión de Secretos", "Almacena y rota credenciales", $sprite="SecretsManager")
+ Container(aws_kms, "AWS KMS", "Gestión de Claves", "Cifrado de datos sensibles, claves de secretos y firma de eventos", $sprite="KeyManagementService")
+ Container(aws_rekognition, "Amazon Rekognition", "AI / Computer Vision", "Reconocimiento facial y prueba de vida para registro", $sprite="Rekognition")
+}
+System_Boundary(grupo_gateway, "Punto de entrada a las peticiones"){
+ System(api_gateway, "API Gateway", "Expone servicios para la banca digital")
+}
+System_Boundary(group_infrastructure, "Infraestructura Ecuador"){
+ System(mainframe, "Core Bancario (Mainframe)", "Almacena datos maestros de clientes, cuentas y saldos")
+ System_Ext(biometric_sys, "Validación biométrica", "Procesa datos biométricos de la persona usuario/clave, huella")
+ System_Ext(authentication_sys, "Autenticación", "Autenticación a nivel de personas y sistemas")
+ System_Ext(digital_customer, "Plataforma de clientes", "Permite consultar datos de clientes")
+ System(debezium_sys, "Lectura de logs", "Permite leer los logs")
+ ContainerDb(bd_digital, "Base de Datos Operativa", "Oracle / PostgreSQL / Redis", "Almacena sesiones, transacciones, datos maestros")
+ ContainerDb(bd_audit, "AuditDB", "Auditoría")
+ Container(ms_accounts, "Microservicio de Cuentas", ".Net Core / Java", "Consulta saldos, extractos y detalles de productos")
+ Container(ms_transactions, "Microservicio de Movimientos", ".Net Core / Java", "Consulta datos de los movimientos de cuentas")
+ Container(ms_transfers, "Microservicio de Transferencias", ".Net Core / Java", "Orquesta datos de transferencias a cuentas") 
+ Container(ms_customer, "Microservicio de Clientes", ".Net Core/ Java", "Orquesta datos de clientes")
+ Container(ms_auth, "Microservicio de Autenticación", "Oauth/JWT/Active directory/Keycloak/IDP", "Autentica sistemas y personas")
+ Container(ms_event, "Microservicio de Eventos", "Producer/Consumer", "Registra y consume eventos")
+ Container(ms_notify, "Microservicio de Notificación", "Registra una notificación", "Tipos SMTP/SMS/PUSH")
+ Container(ms_audit, "Microservicio de auditoría", "Registra auditoría", "Auditoría en tabla outbox")
+}
+System_Boundary(grupo_replication, "Contingencia geográfica", "Contingencia y recuperación a fallos"){
+ ContainerDb(bd_replication, "DB replicacion (Activa)", "Oracle/PostgreSQL/Redis", "Replica datos")
+}
+Container_Boundary(core_banking, "Servicio Core Bancario") {
+ Component(ctrl_transfer, "Controlador de Transferencias", "Spring REST Controller", "Expone endpoints para iniciar movimientos")
+ Component(gestor_saldos, "Gestor de Saldos", "Spring Service", "Verifica fondos y ejecuta débitos/créditos")
+ Component(repo_cuentas, "Repositorio de Cuentas", "Spring Data JPA", "Abstrae el acceso a la base de datos")
+ Component(event_producer, "Event Producer", "Spring Kafka Producer", "Publica eventos de dominio hacia el Event Bus")
+}
+' --- AGRUPACIÓN DE EVENTOS (EVENT BUS) ---
+Boundary(capa_eventos, "Arquitectura Orientada a Eventos") {
+ ContainerQueue(event_bus, "Event Bus", "Apache Kafka", "Procesa eventos, email alertas, SMS y notificaciones push")
+}
+System_Ext(proveedores_notif, "Gateways Externos", "SMTP/SMS/Push")
+Container_Boundary(notif_service, "Servicio de Notificaciones (Consumer)") {
+ Component(event_consumer, "Event Consumer", "Spring Kafka Listener", "Escucha eventos de movimientos y alertas")
+ Component(notif_router, "Orquestador de Alertas", "Java Service", "Define preferencias del cliente y canal de envío")
+ Component(adapter_smtp, "Adaptador SMTP", "JavaMail", "Envía comprobantes por correo electrónico")
+ Component(adapter_sms, "Adaptador SMS", "REST Client", "Envía mensajes de texto críticos")
+ Component(adapter_push, "Adaptador Push", "FCM SDK", "Envía notificaciones a la app móvil")
+}
+BiRel(digital_bank, api_gateway, "Envía transacciones a través de")
+BiRel(movil_bank, api_gateway, "PUSH/PULL Transacciones/consultas")
+Rel(landing_page, api_gateway, "Inicia el landing del cliente, promocia al registro en línea")
+Rel(customer, digital_bank, "Consulta cuentas y realiza operaciones usando")
+Rel(customer, movil_bank, "Consulta cuentas y realiza operaciones usando")
+BiRel(api_gateway, ms_accounts, "Consulta datos adicionales del cliente")
+BiRel(api_gateway, ms_transactions, "Consulta datos de transacciones")
+BiRel(api_gateway, ms_transfers, "Registra transferencias")
+BiRel(api_gateway, ms_auth, "Consulta datos sesiones, autenticación, Tokens")
+BiRel(api_gateway, ms_customer, "Consulta datos adicionales del cliente")
+BiRel(api_gateway, ms_event, "Consulta datos adicionales del cliente")
+BiRel(api_gateway, ms_notify, "SMTP/SMS/PUSH")
+Rel(api_gateway, ms_audit, "WRITE")
+Rel(ms_audit, bd_audit, "WRITE")
+Rel(db_audit, debezium_sys, "Consume logs")
+BiRel(ms_customer, digital_customer, "Consulta datos adicionales del cliente")
+BiRel(ms_customer, bd_digital, "Consulta datos del cliente")
+BiRel(ms_customer, mainframe, "Consulta datos de cuentas")
+BiRel(ms_auth, authentication_sys, "Autentica personas y sistemas")
+BiRel(ms_transactions, bd_digital, "Lee datos de cuentas en")
+BiRel(ms_transfers, bd_digital, "Escribe datos de cuentas en")
+BiRel(ms_accounts, bd_digital, "Lee y escribe datos de cuentas en")
+BiRel(event_bus, ms_event, "Registra/consume eventos")
+BiRel(event_bus, bd_digital, "CRUD")
+BiRel(event_bus, ms_notify, "Envía alertas")
+BiRel(api_gateway, biometric_sys, "PUSH/PULL consultas biométricas del cliente")
+BiRel(bd_replication, bd_digital, "READ/WRITE")
+BiRel(event_bus, bd_digital, "CRUD")
+
+BiRel(ctrl_transfer, mainframe, "Envía solicitud de pago", "RPC")
+Rel(ctrl_transfer, gestor_saldos, "Solicita movimiento de fondos")
+Rel(gestor_saldos, repo_cuentas, "Actualiza saldos")
+Rel(gestor_saldos, event_producer, "Emite evento")
+
+Rel(ms_auth, aws_cognito, "Valida token JWT", "HTTPS / OAuth2")
+Rel(ms_auth, aws_kms, "Cifra secretos en reposo", "AWS Internal")
+Rel(ms_auth, aws_secrets, "Obtiene API Keys", "HTTPS / AWS SDK")
+Rel(aws_secrets, aws_kms, "Cifra secretos en reposo", "AWS Internal")
+Rel(biometric_sys, aws_rekognition, "Verifica identidad biométrica", "HTTPS/AWS SDK")
+
+Rel(event_producer, event_bus, "Publica eventos", "Kafka/SSL")
+Rel(event_bus, event_consumer, "Consume eventos", "Kafka/SSL")
+BiRel(event_bus, ms_event, "Registra/consume eventos")
+BiRel(event_bus, ms_notify, "Registra una notificación")
+
+Rel(event_consumer, notif_router, "Pasa payload del evento")
+Rel(notif_router, adapter_smtp, "Despacha email")
+Rel(notif_router, adapter_sms, "Despacha SMS")
+Rel(notif_router, adapter_push, "Despacha Push")
+Rel(adapter_smtp, proveedores_notif, "Envía correo", "SMTP / TLS")
+Rel(adapter_sms, proveedores_notif, "Envía SMS", "HTTPS")
+Rel(adapter_push, proveedores_notif, "Envía Push", "HTTPS")
+note right of aws_secrets
+  Rotación automática de credenciales cada 30 días.
+end note
+note right of authentication_sys
+ OAuth 2.0, TLS, HTTPS, ISO/IEC 27001 
+end note
+note right of mainframe
+ JPRFM y BCE
+end note
+note top of group_infrastructure
+ Framework BIAN
+end note
+note left of group_infrastructure
+ Arquitectura Clean, Hexagonal patrón de diseño DDD
+end note
+@enduml
